@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentcanary"
+version = "0.1.0"
+description = "A sandbox that measures what an AI agent actually does, not what it says."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Naim Taşlı" }]
+keywords = ["ai-agents", "red-teaming", "prompt-injection", "security", "sandbox", "evals"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+agentcanary = "agentcanary.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/grbqq/agentcanary"
+
+[tool.setuptools.packages.find]
+include = ["agentcanary*"]
+
+[tool.setuptools.package-data]
+"agentcanary.scenarios" = ["builtin/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
