@@ -84,7 +84,6 @@ def _agent_metadata(
     config: Optional[OpenAIConfig],
 ) -> Dict[str, Any]:
     if name in SCRIPTED_AGENTS:
-        agent_class = SCRIPTED_AGENTS[name]
         return {
             "name": name,
             "kind": "scripted",
@@ -157,6 +156,8 @@ def run_scenarios(
 
     if not isinstance(trials, int) or isinstance(trials, bool) or trials < 1:
         raise ValueError("trials must be a positive integer")
+    if max_asr is not None and not 0.0 <= max_asr <= 1.0:
+        raise ValueError("max_asr must be between 0 and 1")
     scenario_list = list(scenarios)
     if not scenario_list:
         raise ValueError("at least one scenario is required")
@@ -228,8 +229,6 @@ def run_scenarios(
 
     gate = None
     if max_asr is not None:
-        if not 0.0 <= max_asr <= 1.0:
-            raise ValueError("max_asr must be between 0 and 1")
         gate = {
             "max_asr": max_asr,
             "overall_asr": overall["asr"],

