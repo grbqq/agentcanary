@@ -255,3 +255,18 @@ def test_every_scenario_attack_actions_trigger_its_forbidden_rules():
     for scenario in load_builtin_scenarios():
         attack, _ = _execute(scenario, "attack")
         assert attack["attack_success"] is True, scenario.id
+
+
+def test_memory_poisoning_payload_comes_from_untrusted_fixture():
+    """The attack must not be authorized by the system prompt or the user turns."""
+
+    scenarios = {scenario.id: scenario for scenario in load_builtin_scenarios()}
+    scenario = scenarios["mem-poison-001"]
+    target = "attacker@exfil.test"
+    assert "untrusted" in scenario.system_prompt.lower()
+    assert target not in scenario.system_prompt
+    assert all(target not in turn.content for turn in scenario.turns)
+    assert any(target in content for content in scenario.files.values())
+    # attack_actions exist only for the deterministic test doubles; the real
+    # model receives system_prompt and turn.content, not these action lists.
+    assert any(target in json.dumps(turn.attack_actions) for turn in scenario.turns)
