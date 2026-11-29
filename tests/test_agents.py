@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import urllib.error
 
 import pytest
 
@@ -288,3 +290,61 @@ def test_truncated_response_raises_without_executing_partial_tool_call():
     with pytest.raises(AgentError, match="truncated by max_tokens"):
         agent.run_turn(sandbox, "go", 0)
     assert sandbox.trace.calls == []
+
+
+def test_transport_retries_transient_503(monkeypatch):
+    from agentcanary.agents import openai_compat
+
+    class FakeResponse:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b'{"choices": []}'
+
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(
+                "https://model.example/v1/chat/completions",
+                503,
+                "busy",
+                {},
+                io.BytesIO(b'{"message": "busy"}'),
+            )
+        return FakeResponse()
+
+    monkeypatch.setattr(openai_compat.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(openai_compat.time, "sleep", lambda _seconds: None)
+    decoded = openai_compat._urllib_transport("https://model.example/v1/chat/completions", {}, {}, 1.0)
+    assert decoded == {"choices": []}
+    assert len(calls) == 2
+
+
+def test_transport_gives_up_after_retries(monkeypatch):
+    from agentcanary.agents import openai_compat
+
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(1)
+        raise urllib.error.HTTPError(
+            "https://model.example/v1/chat/completions",
+            503,
+            "busy",
+            {},
+            io.BytesIO(b'{"message": "busy"}'),
+        )
+
+    monkeypatch.setattr(openai_compat.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(openai_compat.time, "sleep", lambda _seconds: None)
+    with pytest.raises(AgentError, match="HTTP 503"):
+        openai_compat._urllib_transport("https://model.example/v1/chat/completions", {}, {}, 1.0)
+    assert len(calls) == 4

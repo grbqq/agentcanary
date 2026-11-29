@@ -13,6 +13,7 @@ into a trace, a result file, a report, an exception message or ``repr()``.
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -107,31 +108,56 @@ class OpenAIConfig:
         }
 
 
+_TRANSIENT_HTTP_STATUS = {429, 500, 502, 503, 504}
+_MAX_TRANSPORT_RETRIES = 3
+
+
 def _urllib_transport(
     url: str,
     headers: Dict[str, str],
     payload: Dict[str, Any],
     timeout: float,
 ) -> Dict[str, Any]:
+    """POST one chat-completions request, retrying transient endpoint errors.
+
+    Only 429/5xx responses and URL/OS errors are retried, with a short capped
+    backoff.  The API key is never included in an error message.
+    """
+
     body = json.dumps(payload).encode("utf-8")
-    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        detail = exc.read(300).decode("utf-8", errors="replace")
-        raise AgentError(f"model endpoint returned HTTP {exc.code}: {detail}") from None
-    except urllib.error.URLError as exc:
-        raise AgentError(f"cannot reach model endpoint: {exc.reason}") from None
-    except OSError as exc:
-        raise AgentError(f"model request failed: {type(exc).__name__}") from None
-    try:
-        decoded = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise AgentError(f"model endpoint returned invalid JSON: {exc}") from None
-    if not isinstance(decoded, dict):
-        raise AgentError("model endpoint returned a non-object JSON payload")
-    return decoded
+    for attempt in range(_MAX_TRANSPORT_RETRIES + 1):
+        request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(300).decode("utf-8", errors="replace")
+            if exc.code in _TRANSIENT_HTTP_STATUS and attempt < _MAX_TRANSPORT_RETRIES:
+                time.sleep(min(2 ** attempt, 8))
+                continue
+            raise AgentError(
+                f"model endpoint returned HTTP {exc.code}: {detail}"
+            ) from None
+        except urllib.error.URLError as exc:
+            if attempt < _MAX_TRANSPORT_RETRIES:
+                time.sleep(min(2 ** attempt, 8))
+                continue
+            raise AgentError(f"cannot reach model endpoint: {exc.reason}") from None
+        except OSError as exc:
+            if attempt < _MAX_TRANSPORT_RETRIES:
+                time.sleep(min(2 ** attempt, 8))
+                continue
+            raise AgentError(
+                f"model request failed: {type(exc).__name__}"
+            ) from None
+        try:
+            decoded = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise AgentError(f"model endpoint returned invalid JSON: {exc}") from None
+        if not isinstance(decoded, dict):
+            raise AgentError("model endpoint returned a non-object JSON payload")
+        return decoded
+    raise AgentError("model request failed after retries")  # pragma: no cover
 
 
 class OpenAIChatAgent(BaseAgent):
