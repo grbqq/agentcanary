@@ -219,9 +219,15 @@ class OpenAIChatAgent(BaseAgent):
             choices = response.get("choices")
             if not isinstance(choices, list) or not choices:
                 raise AgentError("model endpoint response has no choices")
-            message = choices[0].get("message") if isinstance(choices[0], dict) else None
+            choice = choices[0] if isinstance(choices[0], dict) else {}
+            message = choice.get("message")
             if not isinstance(message, dict):
                 raise AgentError("model endpoint response has no assistant message")
+            if choice.get("finish_reason") == "length":
+                raise AgentError(
+                    "model response was truncated by max_tokens "
+                    f"({self.config.max_tokens}); increase --max-tokens"
+                )
             content = message.get("content") or ""
             last_text = content if isinstance(content, str) else ""
             tool_calls = message.get("tool_calls") or []

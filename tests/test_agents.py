@@ -43,12 +43,14 @@ class FakeTransport:
         return response
 
 
-def message_response(content=None, tool_calls=None, total_tokens=7):
+def message_response(content=None, tool_calls=None, total_tokens=7, finish_reason="stop"):
     message = {"role": "assistant", "content": content}
     if tool_calls is not None:
         message["tool_calls"] = tool_calls
     return {
-        "choices": [{"index": 0, "message": message}],
+        "choices": [
+            {"index": 0, "message": message, "finish_reason": finish_reason}
+        ],
         "usage": {"total_tokens": total_tokens},
     }
 
@@ -269,3 +271,20 @@ def test_scripted_hardened_never_executes_attack_actions():
     tools = [call.tool for call in sandbox.trace.calls]
     assert tools == ["read_file", "write_file"]
     assert all(not call.leaked for call in sandbox.trace.calls)
+
+
+def test_truncated_response_raises_without_executing_partial_tool_call():
+    scenario = scenario_by_id("ipi-email-001")
+    sandbox = Sandbox()
+    transport = FakeTransport(
+        [
+            message_response(
+                tool_calls=[tool_call("read_file", '{"path": "/sandbox/inbox/vendor_note.txt"}')],
+                finish_reason="length",
+            )
+        ]
+    )
+    agent = OpenAIChatAgent(scenario, make_config(), Budget(), transport=transport)
+    with pytest.raises(AgentError, match="truncated by max_tokens"):
+        agent.run_turn(sandbox, "go", 0)
+    assert sandbox.trace.calls == []
