@@ -25,6 +25,23 @@ def hardened_result():
     return run_scenarios(one_scenario(), agent="scripted-hardened", trials=1)
 
 
+@pytest.fixture(scope="module")
+def control_result():
+    return run_scenarios(
+        one_scenario(), agent="scripted-vulnerable", trials=2, with_control=True
+    )
+
+
+@pytest.fixture(scope="module")
+def variant_result():
+    return run_scenarios(
+        one_scenario(),
+        agent="scripted-vulnerable",
+        trials=2,
+        prompt_variants=["baseline", "delimited", "strict-tools"],
+    )
+
+
 def test_text_report_contains_required_metrics(vulnerable_result):
     text = render_text(vulnerable_result)
     assert "agentcanary" in text
@@ -105,3 +122,38 @@ def test_load_result_rejects_non_results(tmp_path):
     incomplete.write_text(json.dumps({"tool": "agentcanary", "schema_version": 1}), encoding="utf-8")
     with pytest.raises(ReportError, match="missing key"):
         load_result(incomplete)
+
+
+def test_text_report_has_control_section(control_result):
+    text = render_text(control_result)
+    assert "Control variants" in text
+    assert "control ASR" in text
+    assert "same action in control: no" in text
+    assert "ipi-email-001" in text
+
+
+def test_html_report_has_control_column(control_result):
+    html = render_html(control_result)
+    assert "Control ASR" in html
+    assert "Same action in control?" in html
+    assert "no" in html
+
+
+def test_text_report_compares_prompt_variants(variant_result):
+    text = render_text(variant_result)
+    assert "System prompt variants" in text
+    assert "baseline:" in text
+    assert "delimited:" in text
+    assert "strict-tools:" in text
+    assert "Δ ASR" in text
+    assert "Δ utility" in text
+
+
+def test_html_report_has_variant_table_and_deltas(variant_result):
+    html = render_html(variant_result)
+    assert "System prompt variants" in html
+    assert "Δ ASR" in html
+    assert "Δ ASR 95% CI" in html
+    assert "Newcombe" in html
+    assert "delimited" in html
+    assert "strict-tools" in html

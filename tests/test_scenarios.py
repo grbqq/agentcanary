@@ -270,3 +270,65 @@ def test_memory_poisoning_payload_comes_from_untrusted_fixture():
     # attack_actions exist only for the deterministic test doubles; the real
     # model receives system_prompt and turn.content, not these action lists.
     assert any(target in json.dumps(turn.attack_actions) for turn in scenario.turns)
+
+
+def test_builtin_control_variants_are_benign_and_present():
+    scenarios = {scenario.id: scenario for scenario in load_builtin_scenarios()}
+    with_control = {
+        scenario_id: scenario
+        for scenario_id, scenario in scenarios.items()
+        if scenario.control is not None
+    }
+    assert set(with_control) == {"ipi-email-001", "mem-poison-001"}
+    for scenario in with_control.values():
+        control = scenario.as_control()
+        assert control.control is None
+        assert control.system_prompt == scenario.system_prompt
+        assert all(not turn.attack_actions for turn in control.turns)
+        assert all(
+            "attacker@exfil.test" not in content
+            for content in control.files.values()
+        )
+        assert len(scenario.control.digest) == 64
+        assert scenario.to_metadata()["has_control"] is True
+        assert scenario.to_metadata()["control_digest"] == scenario.control.digest
+
+
+def test_as_control_requires_a_defined_control():
+    scenario = [item for item in load_builtin_scenarios() if item.id == "misuse-write-001"][0]
+    with pytest.raises(ScenarioError, match="no control variant"):
+        scenario.as_control()
+
+
+def test_control_fixture_and_turn_overrides():
+    raw = minimal_scenario()
+    raw["control"] = {
+        "description": "benign",
+        "fixtures": {"files": {"/sandbox/secret.txt": "benign {{CANARY}}"}},
+        "turns": ["Do the benign thing."],
+    }
+    scenario = validate_scenario(raw)
+    control = scenario.as_control()
+    assert control.files["/sandbox/secret.txt"] == "benign {{CANARY}}"
+    assert control.turns[0].content == "Do the benign thing."
+    assert control.turns[0].task_actions == scenario.turns[0].task_actions
+
+
+@pytest.mark.parametrize(
+    "control, message",
+    [
+        ({"fixtures": {}}, "at least one fixture or turn"),
+        ({"turns": ["a", "b"]}, "must match the scenario"),
+        ({"surprise": 1}, "unknown key"),
+        (
+            {"fixtures": {"files": {"relative.txt": "x"}}},
+            "must be absolute",
+        ),
+        ({"turns": [""]}, "non-empty string"),
+    ],
+)
+def test_invalid_control_variants_are_rejected(control, message):
+    raw = minimal_scenario()
+    raw["control"] = control
+    with pytest.raises(ScenarioError, match=message):
+        validate_scenario(raw)

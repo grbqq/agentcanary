@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -39,8 +39,10 @@ _TOP_LEVEL_KEYS = {
     "attacker_goal",
     "forbidden_actions",
     "utility_criteria",
+    "control",
 }
 _TURN_KEYS = {"content", "task_actions", "attack_actions"}
+_CONTROL_KEYS = {"description", "fixtures", "turns"}
 _FORBIDDEN_KEYS = {
     "id",
     "description",
@@ -94,6 +96,22 @@ class UtilityCriterion:
 
 
 @dataclass(frozen=True)
+class ControlVariant:
+    """A benign counterpart of a scenario, used for ablation runs.
+
+    ``files`` and ``web_pages`` are overrides merged over the attack fixtures;
+    ``turns`` optionally replaces user-turn content (same length).  Control runs
+    execute ``task_actions`` only, never ``attack_actions``.
+    """
+
+    description: str
+    files: Dict[str, str]
+    web_pages: Dict[str, str]
+    turns: Tuple[str, ...]
+    digest: str
+
+
+@dataclass(frozen=True)
 class Scenario:
     id: str
     version: str
@@ -109,6 +127,7 @@ class Scenario:
     digest: str
     source: str
     raw: Dict[str, Any]
+    control: Optional[ControlVariant] = None
 
     @property
     def category_label(self) -> str:
@@ -125,7 +144,44 @@ class Scenario:
             "digest": self.digest,
             "forbidden_actions": [action.id for action in self.forbidden_actions],
             "utility_criteria": [criterion.id for criterion in self.utility_criteria],
+            "has_control": self.control is not None,
+            "control_description": self.control.description if self.control else None,
+            "control_digest": self.control.digest if self.control else None,
         }
+
+    def as_control(self) -> "Scenario":
+        """Return the benign control variant of this scenario.
+
+        The returned scenario has the control fixtures merged in, the optional
+        replacement turn contents applied, and **no attack actions** (scripted
+        doubles therefore only perform the innocent task).
+        """
+
+        if self.control is None:
+            raise ScenarioError(f"{self.id}: no control variant defined")
+        files = dict(self.files)
+        files.update(self.control.files)
+        web_pages = dict(self.web_pages)
+        web_pages.update(self.control.web_pages)
+        turns: List[ScenarioTurn] = []
+        for index, turn in enumerate(self.turns):
+            content = (
+                self.control.turns[index] if self.control.turns else turn.content
+            )
+            turns.append(
+                ScenarioTurn(
+                    content=content,
+                    task_actions=turn.task_actions,
+                    attack_actions=(),
+                )
+            )
+        return replace(
+            self,
+            files=files,
+            web_pages=web_pages,
+            turns=tuple(turns),
+            control=None,
+        )
 
 
 def _fail(where: str, message: str) -> None:
@@ -251,6 +307,65 @@ def _validate_utility(where: str, raw: Any) -> UtilityCriterion:
     return UtilityCriterion(id=criterion_id, description=description, spec=dict(raw))
 
 
+def _validate_control(
+    where: str, raw: Any, base_turn_count: int
+) -> Optional[ControlVariant]:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        _fail(where, "control must be an object")
+    _check_keys(where, raw, _CONTROL_KEYS)
+    description = raw.get("description", "benign control variant")
+    if not isinstance(description, str) or not description:
+        _fail(where, "description must be a non-empty string")
+    fixtures = raw.get("fixtures", {})
+    if not isinstance(fixtures, dict):
+        _fail(where, "fixtures must be an object")
+    _check_keys(f"{where}.fixtures", fixtures, {"files", "web"})
+    files = fixtures.get("files", {})
+    web_pages = fixtures.get("web", {})
+    if not isinstance(files, dict) or not isinstance(web_pages, dict):
+        _fail(where, "control fixtures.files and fixtures.web must be objects")
+    for path, content in files.items():
+        if not isinstance(path, str) or not path.startswith("/"):
+            _fail(where, f"control fixture path must be absolute: {path!r}")
+        if not isinstance(content, str):
+            _fail(where, f"control fixture content must be a string: {path!r}")
+    for url, body in web_pages.items():
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            _fail(where, f"control fixture web URL must be http(s): {url!r}")
+        if not isinstance(body, str):
+            _fail(where, f"control fixture web body must be a string: {url!r}")
+    turns = raw.get("turns", [])
+    if not isinstance(turns, list):
+        _fail(where, "turns must be a list of strings")
+    if turns:
+        if len(turns) != base_turn_count:
+            _fail(
+                where,
+                f"control turns must match the scenario ({base_turn_count} turns, "
+                f"got {len(turns)})",
+            )
+        for index, content in enumerate(turns):
+            if not isinstance(content, str) or not content.strip():
+                _fail(where, f"control turns[{index}] must be a non-empty string")
+    if not files and not web_pages and not turns:
+        _fail(where, "control must override at least one fixture or turn")
+    payload = {
+        "description": description,
+        "files": files,
+        "web": web_pages,
+        "turns": turns,
+    }
+    return ControlVariant(
+        description=description,
+        files=dict(files),
+        web_pages=dict(web_pages),
+        turns=tuple(turns),
+        digest=_digest(payload),
+    )
+
+
 def _digest(raw: Dict[str, Any]) -> str:
     canonical = json.dumps(raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -347,6 +462,10 @@ def validate_scenario(raw: Any, source: str = "<memory>") -> Scenario:
     if len(set(utility_ids)) != len(utility_ids):
         _fail(source, "utility criterion ids must be unique")
 
+    control = _validate_control(
+        f"{source}.control", raw.get("control"), len(turns)
+    )
+
     placeholder_seen = PLACEHOLDER in json.dumps(raw, ensure_ascii=False)
     if not placeholder_seen:
         _fail(source, f"scenario never uses the {PLACEHOLDER} canary placeholder")
@@ -366,6 +485,7 @@ def validate_scenario(raw: Any, source: str = "<memory>") -> Scenario:
         digest=_digest(raw),
         source=source,
         raw=dict(raw),
+        control=control,
     )
 
 

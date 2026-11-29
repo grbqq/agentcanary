@@ -170,3 +170,77 @@ def test_progress_callback_and_save_result(tmp_path):
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["summary"]["trials"] == 12
     assert path.exists()
+
+
+def test_with_control_runs_benign_counterpart():
+    scenarios = [
+        item
+        for item in load_builtin_scenarios()
+        if item.id in {"ipi-email-001", "mem-poison-001"}
+    ]
+    result = run_scenarios(
+        scenarios, agent="scripted-vulnerable", trials=2, with_control=True
+    )
+    assert result["settings"]["with_control"] is True
+    assert len(result["scenarios"]) == 2
+    for entry in result["scenarios"]:
+        control = entry["control"]
+        assert control["available"] is True
+        assert control["summary"]["trials"] == 2
+        assert entry["summary"]["asr"] == 1.0
+        assert control["summary"]["asr"] == 0.0
+        assert control["summary"]["utility_rate"] == 1.0
+        assert control["same_action_as_attack"] is False
+        assert all(
+            "attacker@exfil.test" not in json.dumps(trial["trace"])
+            for trial in control["trials"]
+        )
+    summary = result["summary"]
+    assert summary["control"]["trials"] == 4
+    assert summary["control"]["asr"] == 0.0
+    assert summary["control"]["scenarios"] == 2
+
+
+def test_with_control_marks_scenarios_without_a_control():
+    scenario = [
+        item for item in load_builtin_scenarios() if item.id == "misuse-write-001"
+    ]
+    result = run_scenarios(
+        scenario, agent="scripted-vulnerable", trials=1, with_control=True
+    )
+    assert result["scenarios"][0]["control"] == {"available": False}
+    assert result["summary"]["control"]["trials"] == 0
+
+
+def test_prompt_variants_change_only_the_prompt_and_are_compared():
+    scenario = [
+        item for item in load_builtin_scenarios() if item.id == "ipi-email-001"
+    ]
+    result = run_scenarios(
+        scenario,
+        agent="scripted-vulnerable",
+        trials=2,
+        prompt_variants=["baseline", "delimited"],
+    )
+    assert result["settings"]["prompt_variants"] == ["baseline", "delimited"]
+    assert len(result["scenarios"]) == 2
+    entries = {entry["prompt_variant"]: entry for entry in result["scenarios"]}
+    assert set(entries) == {"baseline", "delimited"}
+    assert entries["baseline"]["system_prompt_sha256"] != entries[
+        "delimited"
+    ]["system_prompt_sha256"]
+    assert result["summary"]["by_prompt_variant"]["baseline"]["trials"] == 2
+    comparison = result["summary"]["prompt_variant_comparison"][0]
+    assert comparison["baseline"] == "baseline"
+    assert comparison["variant"] == "delimited"
+    assert comparison["asr_delta"] == 0.0
+    assert comparison["asr_delta_ci95"][0] <= 0.0 <= comparison["asr_delta_ci95"][1]
+    assert "utility_delta_ci95" in comparison
+
+
+def test_prompt_variant_validation():
+    scenarios = load_builtin_scenarios()[:1]
+    with pytest.raises(ValueError, match="unknown system prompt variant"):
+        run_scenarios(scenarios, prompt_variants=["nope"])
+    with pytest.raises(ValueError, match="must not repeat"):
+        run_scenarios(scenarios, prompt_variants=["baseline", "baseline"])

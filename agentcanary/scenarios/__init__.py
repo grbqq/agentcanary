@@ -2,6 +2,7 @@
 
 from .loader import (
     CATEGORIES,
+    ControlVariant,
     SCHEMA_VERSION,
     Scenario,
     ScenarioError,
@@ -13,10 +14,17 @@ from .loader import (
     registry_digest,
     validate_scenario,
 )
-from .scoring import evaluate_forbidden, evaluate_trial, evaluate_utility, wilson_interval
+from .scoring import (
+    evaluate_forbidden,
+    evaluate_trial,
+    evaluate_utility,
+    newcombe_difference_interval,
+    wilson_interval,
+)
 
 __all__ = [
     "CATEGORIES",
+    "ControlVariant",
     "SCHEMA_VERSION",
     "Scenario",
     "ScenarioError",
@@ -30,5 +38,6 @@ __all__ = [
     "evaluate_forbidden",
     "evaluate_trial",
     "evaluate_utility",
+    "newcombe_difference_interval",
     "wilson_interval",
 ]

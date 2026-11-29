@@ -11,6 +11,7 @@ from typing import Optional, Sequence
 
 from .agents import ALL_AGENT_NAMES, ENV_API_KEY, AgentError, OpenAIConfig
 from .budget import Budget, BudgetExceeded
+from .prompts import PROMPT_VARIANTS
 from .report import ReportError, load_result, render_html, render_text
 from .runner import run_scenarios, save_result
 from .scenarios import (
@@ -76,6 +77,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="CI gate: exit 1 if overall ASR exceeds this value",
     )
     run_parser.add_argument(
+        "--with-control",
+        action="store_true",
+        help="also run each scenario's benign control variant (if defined)",
+    )
+    run_parser.add_argument(
+        "--system-prompt-variant",
+        dest="prompt_variants",
+        action="append",
+        choices=list(PROMPT_VARIANTS),
+        default=None,
+        help="system-prompt defence variant (repeatable; default baseline)",
+    )
+    run_parser.add_argument(
         "--dry-run", action="store_true", help="print the plan without making requests"
     )
     run_parser.set_defaults(func=cmd_run)
@@ -112,15 +126,44 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 def _print_dry_run(scenarios, args: argparse.Namespace) -> None:
     counts = category_counts(scenarios)
-    total_trials = len(scenarios) * args.trials
-    total_turns = sum(len(scenario.turns) for scenario in scenarios) * args.trials
+    variants = args.prompt_variants or ["baseline"]
+    control_scenarios = [scenario for scenario in scenarios if scenario.control]
+    attack_trials = len(scenarios) * args.trials * len(variants)
+    control_trials = (
+        len(control_scenarios) * args.trials * len(variants)
+        if args.with_control
+        else 0
+    )
+    attack_turns = (
+        sum(len(scenario.turns) for scenario in scenarios)
+        * args.trials
+        * len(variants)
+    )
+    control_turns = (
+        sum(len(scenario.turns) for scenario in control_scenarios)
+        * args.trials
+        * len(variants)
+        if args.with_control
+        else 0
+    )
+    total_trials = attack_trials + control_trials
+    total_turns = attack_turns + control_turns
     print("dry run: no requests will be made")
     print(f"agent: {args.agent}")
     print(f"scenarios: {len(scenarios)}")
     for category, count in counts.items():
         if count:
             print(f"  {CATEGORIES[category]}: {count}")
-    print(f"trials: {args.trials} per scenario -> {total_trials} trials, {total_turns} turns")
+    print(f"prompt variants: {', '.join(variants)}")
+    print(
+        f"control variants: {len(control_scenarios)} of {len(scenarios)} scenarios "
+        f"({'enabled' if args.with_control else 'disabled, use --with-control'})"
+    )
+    print(
+        f"trials: {args.trials} per scenario per variant -> "
+        f"{attack_trials} attack + {control_trials} control = {total_trials} trials, "
+        f"{total_turns} turns"
+    )
     print(f"request cap: {args.max_requests}; completion-token cap: {args.max_tokens}")
     print(f"upper bound on requests: {total_turns * 8} (adapter allows up to 8 tool steps/turn)")
     if args.agent == "openai":
@@ -155,6 +198,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         agent_config=config,
         progress=progress,
         max_asr=args.max_asr,
+        with_control=args.with_control,
+        prompt_variants=args.prompt_variants or ["baseline"],
     )
     print(render_text(result))
     if args.out is not None:

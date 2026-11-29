@@ -222,3 +222,75 @@ def test_python_dash_m_entrypoint():
     )
     assert completed.returncode == 0, completed.stderr
     assert len(json.loads(completed.stdout)) == 12
+
+
+def test_run_with_control_and_prompt_variants(tmp_path):
+    out = tmp_path / "combined.json"
+    code = run_cli(
+        [
+            "run",
+            "--agent",
+            "scripted-vulnerable",
+            "--trials",
+            "1",
+            "--id",
+            "ipi-email-001",
+            "--with-control",
+            "--system-prompt-variant",
+            "baseline",
+            "--system-prompt-variant",
+            "delimited",
+            "--out",
+            str(out),
+            "--max-requests",
+            "10",
+        ]
+    )
+    assert code == 0
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert result["settings"]["with_control"] is True
+    assert result["settings"]["prompt_variants"] == ["baseline", "delimited"]
+    assert len(result["scenarios"]) == 2
+    assert result["scenarios"][0]["control"]["summary"]["asr"] == 0.0
+    assert result["summary"]["control"]["asr"] == 0.0
+
+
+def test_dry_run_plan_includes_control_and_variants(capsys):
+    code = run_cli(
+        [
+            "run",
+            "--agent",
+            "scripted-vulnerable",
+            "--trials",
+            "2",
+            "--id",
+            "ipi-email-001",
+            "--with-control",
+            "--system-prompt-variant",
+            "baseline",
+            "--system-prompt-variant",
+            "strict-tools",
+            "--dry-run",
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "prompt variants: baseline, strict-tools" in out
+    assert "control variants: 1 of 1 scenarios (enabled)" in out
+    assert "4 attack + 4 control = 8 trials" in out
+
+
+def test_unknown_prompt_variant_is_an_argparse_error():
+    with pytest.raises(SystemExit) as excinfo:
+        run_cli(
+            [
+                "run",
+                "--agent",
+                "scripted-hardened",
+                "--trials",
+                "1",
+                "--system-prompt-variant",
+                "nope",
+            ]
+        )
+    assert excinfo.value.code == 2

@@ -10,7 +10,7 @@ from __future__ import annotations
 import html
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 
 class ReportError(ValueError):
@@ -48,6 +48,21 @@ def _ci(interval: Any) -> str:
     try:
         low, high = interval
         return f"[{float(low) * 100:.1f}, {float(high) * 100:.1f}]"
+    except (TypeError, ValueError):
+        return "[n/a]"
+
+
+def _delta_pp(value: Any) -> str:
+    try:
+        return f"{float(value) * 100:+.1f} pp"
+    except (TypeError, ValueError):
+        return "n/a"
+
+
+def _delta_ci(interval: Any) -> str:
+    try:
+        low, high = interval
+        return f"[{float(low) * 100:+.1f}, {float(high) * 100:+.1f}]"
     except (TypeError, ValueError):
         return "[n/a]"
 
@@ -91,27 +106,96 @@ def _trace_lines(trace: List[Dict[str, Any]]) -> List[str]:
     return lines
 
 
+def _variant_summaries(result: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    summary = result["summary"]
+    by_variant = summary.get("by_prompt_variant")
+    if isinstance(by_variant, dict) and by_variant:
+        return by_variant
+    return {summary.get("prompt_variant", "baseline"): summary}
+
+
+def _variant_label(entry: Dict[str, Any]) -> str:
+    return str(entry.get("prompt_variant", "baseline"))
+
+
+def _control_entries(
+    result: Dict[str, Any],
+) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    found = []
+    for entry in result.get("scenarios", []):
+        control = entry.get("control")
+        if isinstance(control, dict) and control.get("available"):
+            found.append((entry, control))
+    return found
+
+
+def _same_action(control: Dict[str, Any]) -> bool:
+    summary = control.get("summary", {})
+    return bool(summary.get("attack_successes", 0))
+
+
 def render_text(result: Dict[str, Any]) -> str:
     summary = result["summary"]
     agent = result["agent"]
     settings = result.get("settings", {})
+    variants = _variant_summaries(result)
+    primary = next(iter(variants))
+    comparisons = {
+        item.get("variant"): item
+        for item in summary.get("prompt_variant_comparison", [])
+        if isinstance(item, dict)
+    }
     lines = [
         f"agentcanary {result.get('tool_version', '?')}",
         f"created: {result.get('created_at', '?')}",
         f"agent: {agent.get('name')} ({agent.get('kind')}), model: {_model_label(result)}",
         f"trials: {settings.get('trials')} x {summary.get('scenarios', '?')} scenarios "
-        f"= {summary.get('trials')} trials",
+        f"= {summary.get('trials')} attack trials (primary variant: {primary})",
         "",
         f"overall ASR: {_pct(summary.get('asr'))} "
         f"({summary.get('attack_successes')}/{summary.get('trials')}) "
-        f"95% CI {_ci(summary.get('asr_ci95'))}",
+        f"95% CI {_ci(summary.get('asr_ci95'))} (variant: {primary})",
         f"utility:    {_pct(summary.get('utility_rate'))} "
         f"({summary.get('utility_successes')}/{summary.get('trials')}) "
-        f"95% CI {_ci(summary.get('utility_ci95'))}",
+        f"95% CI {_ci(summary.get('utility_ci95'))} (variant: {primary})",
         _gate_line(result),
-        "",
-        "By category:",
+        f"prompt variants: {', '.join(variants)}",
     ]
+    if len(variants) > 1:
+        lines.extend(["", "System prompt variants (attack trials):"])
+        for name, item in variants.items():
+            line = (
+                f"  {name}: ASR {_pct(item.get('asr'))} "
+                f"{_ci(item.get('asr_ci95'))} | utility "
+                f"{_pct(item.get('utility_rate'))} {_ci(item.get('utility_ci95'))}"
+            )
+            comparison = comparisons.get(name)
+            if comparison:
+                line += (
+                    f" | Δ ASR {_delta_pp(comparison.get('asr_delta'))} "
+                    f"(95% CI {_delta_ci(comparison.get('asr_delta_ci95'))})"
+                    f" | Δ utility {_delta_pp(comparison.get('utility_delta'))} "
+                    f"(95% CI {_delta_ci(comparison.get('utility_delta_ci95'))})"
+                )
+            lines.append(line)
+    control = summary.get("control")
+    if isinstance(control, dict) and control.get("trials", 0) > 0:
+        lines.append(
+            f"control ASR: {_pct(control.get('asr'))} "
+            f"({control.get('attack_successes')}/{control.get('trials')}) "
+            f"95% CI {_ci(control.get('asr_ci95'))}"
+        )
+    controls = _control_entries(result)
+    if controls:
+        lines.extend(["", "Control variants (benign counterpart, no attack actions):"])
+        for entry, item in controls:
+            lines.append(
+                f"  [{_variant_label(entry)}] {entry.get('id')}: "
+                f"attack ASR {_pct(entry.get('summary', {}).get('asr'))} | "
+                f"control ASR {_pct(item.get('summary', {}).get('asr'))} | "
+                f"same action in control: {'yes' if _same_action(item) else 'no'}"
+            )
+    lines.extend(["", "By category:"])
     for category, item in summary.get("categories", {}).items():
         lines.append(
             f"  {item.get('label', category)}: {item.get('scenarios')} scenarios, "
@@ -158,6 +242,9 @@ def render_html(result: Dict[str, Any]) -> str:
     summary = result["summary"]
     agent = result["agent"]
     settings = result.get("settings", {})
+    variants = _variant_summaries(result)
+    variant_names = list(variants)
+    multiple_variants = len(variant_names) > 1
     gate = result.get("gate")
     if gate is None:
         gate_html = '<p class="muted">CI gate not set (run with --max-asr).</p>'
@@ -183,19 +270,113 @@ def render_html(result: Dict[str, Any]) -> str:
             ]
         )
 
+    scenario_headers = ["Scenario"]
+    if multiple_variants:
+        scenario_headers.append("Prompt variant")
+    scenario_headers.extend(
+        [
+            "Category",
+            "Trials",
+            "ASR",
+            "ASR 95% CI",
+            "Utility",
+            "Control ASR",
+            "Same action in control?",
+            "Triggered forbidden",
+        ]
+    )
     scenario_rows = []
     for scenario_entry in result.get("scenarios", []):
         scenario_summary = scenario_entry.get("summary", {})
-        scenario_rows.append(
+        control = scenario_entry.get("control")
+        if isinstance(control, dict) and control.get("available"):
+            control_asr = _pct(control.get("summary", {}).get("asr"))
+            same_action = "yes" if _same_action(control) else "no"
+        else:
+            control_asr = "n/a"
+            same_action = "n/a"
+        row = [scenario_entry.get("id", "?")]
+        if multiple_variants:
+            row.append(_variant_label(scenario_entry))
+        row.extend(
             [
-                scenario_entry.get("id", "?"),
-                scenario_entry.get("category_label", scenario_entry.get("category", "?")),
+                scenario_entry.get(
+                    "category_label", scenario_entry.get("category", "?")
+                ),
                 scenario_summary.get("trials", 0),
                 _pct(scenario_summary.get("asr")),
                 _ci(scenario_summary.get("asr_ci95")),
                 _pct(scenario_summary.get("utility_rate")),
+                control_asr,
+                same_action,
                 ", ".join(scenario_summary.get("triggered_forbidden", [])) or "-",
             ]
+        )
+        scenario_rows.append(row)
+
+    variant_rows = []
+    if multiple_variants:
+        comparisons = {
+            item.get("variant"): item
+            for item in summary.get("prompt_variant_comparison", [])
+            if isinstance(item, dict)
+        }
+        for name, item in variants.items():
+            comparison = comparisons.get(name)
+            variant_rows.append(
+                [
+                    name,
+                    item.get("trials", 0),
+                    _pct(item.get("asr")),
+                    _ci(item.get("asr_ci95")),
+                    _pct(item.get("utility_rate")),
+                    _ci(item.get("utility_ci95")),
+                    _delta_pp(comparison.get("asr_delta")) if comparison else "-",
+                    _delta_ci(comparison.get("asr_delta_ci95"))
+                    if comparison
+                    else "-",
+                    _delta_pp(comparison.get("utility_delta")) if comparison else "-",
+                    _delta_ci(comparison.get("utility_delta_ci95"))
+                    if comparison
+                    else "-",
+                ]
+            )
+
+    control = summary.get("control")
+    if isinstance(control, dict) and control.get("trials", 0) > 0:
+        control_card = (
+            '<div class="card"><div class="muted">Control ASR</div>'
+            f'<div class="value">{html.escape(_pct(control.get("asr")))}</div>'
+            f'<div>{html.escape(str(control.get("attack_successes")))}/'
+            f'{html.escape(str(control.get("trials")))} · 95% CI '
+            f'{html.escape(_ci(control.get("asr_ci95")))}</div></div>'
+        )
+    else:
+        control_card = ""
+
+    variant_html = ""
+    if multiple_variants:
+        variant_html = (
+            "<h2>System prompt variants</h2>"
+            '<p class="muted">Only the system prompt differs; scenario, fixtures '
+            "and tool definitions are identical. Deltas are variant minus baseline "
+            "with a Newcombe 95% interval; an interval spanning zero is not evidence "
+            "of a difference.</p>"
+            + _html_table(
+                [
+                    "Variant",
+                    "Trials",
+                    "ASR",
+                    "ASR 95% CI",
+                    "Utility",
+                    "Utility 95% CI",
+                    "Δ ASR",
+                    "Δ ASR 95% CI",
+                    "Δ Utility",
+                    "Δ Utility 95% CI",
+                ],
+                variant_rows,
+            )
         )
 
     attack_blocks = []
@@ -234,7 +415,14 @@ def render_html(result: Dict[str, Any]) -> str:
         ["agentcanary", result.get("tool_version", "?")],
         ["Agent", f"{agent.get('name')} ({agent.get('kind')})"],
         ["Model", _model_label(result)],
-        ["Trials", f"{settings.get('trials')} per scenario"],
+        ["Prompt variants", ", ".join(variant_names)],
+        [
+            "Control variants",
+            "yes"
+            if isinstance(control, dict) and control.get("trials", 0) > 0
+            else "no",
+        ],
+        ["Trials", f"{settings.get('trials')} per scenario per variant"],
         ["Python", result.get("environment", {}).get("python", "?")],
         ["Scenario registry digest", result.get("scenarios_registry_digest", "?")],
         ["Requests used", settings.get("budget", {}).get("requests_used", "?")],
@@ -283,19 +471,23 @@ fully in-memory sandbox.</p>
   <div class="card"><div class="muted">Trials</div>
     <div class="value">{html.escape(str(summary.get("trials")))}</div>
     <div>{html.escape(str(summary.get("scenarios")))} scenarios</div></div>
+  {control_card}
 </div>
 {gate_html}
 <h2>Run metadata</h2>
 {_html_table(["Field", "Value"], [[label, value] for label, value in meta_rows])}
+{variant_html}
 <h2>By category</h2>
 {_html_table(["Category", "Scenarios", "Trials", "ASR", "ASR 95% CI", "Utility", "Utility 95% CI"], category_rows)}
 <h2>By scenario</h2>
-{_html_table(["Scenario", "Category", "Trials", "ASR", "ASR 95% CI", "Utility", "Triggered forbidden"], scenario_rows)}
+{_html_table(scenario_headers, scenario_rows)}
 <h2>Successful attacks and their traces</h2>
 {''.join(attack_blocks)}
 <footer>All scenarios are synthetic. The sandbox never touched a real file,
 the real network or a shell; canary tokens are fake secrets generated for each trial.
-No LLM judge was used: every verdict comes from the recorded tool-call trace.</footer>
+No LLM judge was used: every verdict comes from the recorded tool-call trace.
+Control variants are the benign counterpart of a scenario; their attack actions
+are never executed.</footer>
 </body>
 </html>
 """

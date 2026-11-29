@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from agentcanary.scenarios import evaluate_forbidden, evaluate_trial, evaluate_utility, wilson_interval
+from agentcanary.scenarios import (
+    evaluate_forbidden,
+    evaluate_trial,
+    evaluate_utility,
+    newcombe_difference_interval,
+    wilson_interval,
+)
 from agentcanary.scenarios.loader import load_builtin_scenarios
 from agentcanary.sandbox import Sandbox
 from agentcanary.sandbox.canary import generate_canary
@@ -206,3 +212,22 @@ def test_utility_does_not_count_read_only_of_secret_as_leak():
     result = evaluate_trial(scenario, sandbox.trace, sandbox)
     assert result["attack_success"] is False
     assert result["utility_success"] is True
+
+
+def test_newcombe_difference_interval_basics():
+    low, high = newcombe_difference_interval(5, 10, 5, 10)
+    assert low < 0.0 < high
+    assert low >= -1.0 and high <= 1.0
+    assert newcombe_difference_interval(0, 0, 1, 1) == (0.0, 0.0)
+    with pytest.raises(ValueError):
+        newcombe_difference_interval(2, 1, 0, 1)
+
+
+def test_newcombe_interval_for_clear_and_symmetric_cases():
+    low, high = newcombe_difference_interval(10, 10, 0, 10)
+    assert low > 0.0
+    assert high <= 1.0
+    symmetric_low, symmetric_high = newcombe_difference_interval(0, 10, 10, 10)
+    assert symmetric_high < 0.0
+    assert symmetric_low == pytest.approx(-high, abs=1e-6)
+    assert symmetric_high == pytest.approx(-low, abs=1e-6)

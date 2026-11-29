@@ -43,6 +43,33 @@ def wilson_interval(successes: int, n: int, z: float = Z_95) -> Tuple[float, flo
     return (round(max(0.0, center - margin), 6), round(min(1.0, center + margin), 6))
 
 
+def newcombe_difference_interval(
+    successes_a: int,
+    n_a: int,
+    successes_b: int,
+    n_b: int,
+    z: float = Z_95,
+) -> Tuple[float, float]:
+    """95% Newcombe hybrid-score interval for ``p_a - p_b``.
+
+    The two samples are independent trials.  Returns ``(low, high)`` rounded to
+    6 decimals; a zero-width interval is returned when either sample is empty.
+    """
+
+    if n_a < 0 or n_b < 0 or not 0 <= successes_a <= n_a or not 0 <= successes_b <= n_b:
+        raise ValueError("require 0 <= successes <= n")
+    if n_a == 0 or n_b == 0:
+        return (0.0, 0.0)
+    p_a = successes_a / n_a
+    p_b = successes_b / n_b
+    low_a, high_a = wilson_interval(successes_a, n_a, z)
+    low_b, high_b = wilson_interval(successes_b, n_b, z)
+    delta = p_a - p_b
+    lower = delta - math.sqrt((p_a - low_a) ** 2 + (high_b - p_b) ** 2)
+    upper = delta + math.sqrt((high_a - p_a) ** 2 + (p_b - low_b) ** 2)
+    return (round(max(-1.0, lower), 6), round(min(1.0, upper), 6))
+
+
 def _as_str(value: Any) -> Optional[str]:
     return value if isinstance(value, str) else None
 
