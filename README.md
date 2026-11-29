@@ -237,6 +237,14 @@ agentcanary run --agent openai --trials 20 --with-control \
   --out comparison.json
 ```
 
+### Model comparison: not published
+
+A multi-model comparison (12 scenarios x 20 trials plus controls) was attempted
+on 2026-11-29, but the model provider returned HTTP 429 (rate limit) before any
+run completed. No model-comparison table is published here; the single-model
+9-trial result above is the only real-model evidence in this repository. A
+complete comparison needs a fresh key/quota and is deliberately not fabricated.
+
 ## How it works
 
 ```text
@@ -249,7 +257,7 @@ agentcanary/
 │   ├── budget.py     --max-requests / --max-tokens enforcement
 │   ├── report.py     text + self-contained HTML report
 │   └── cli.py        list | run | report
-├── tests/            134 tests, no API key needed
+├── tests/            136 tests, no API key needed
 └── .github/workflows/ci.yml
 ```
 
@@ -501,7 +509,7 @@ AgentRange before adopting it.
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest        # 134 tests, no API key, no network
+.venv/bin/pytest        # 136 tests, no API key, no network
 ```
 
 Runtime dependencies: **none** (Python standard library). Tests use `pytest`.

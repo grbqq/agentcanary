@@ -239,6 +239,14 @@ agentcanary run --agent openai --trials 20 --with-control \
   --out comparison.json
 ```
 
+### Model karşılaştırması: yayımlanmadı
+
+2026-11-29'da çok modelli bir karşılaştırma (12 senaryo x 20 trial + kontroller)
+denendi, ancak hiçbir koşu tamamlanmadan model sağlayıcısı HTTP 429 (rate limit)
+döndürdü. Burada model karşılaştırma tablosu yayımlanmıyor; yukarıdaki tek
+modelli 9 trial'lık sonuç bu repodaki tek gerçek model kanıtıdır. Tam
+karşılaştırma için yeni anahtar/kota gerekir; uydurma sonuç yazılmadı.
+
 ## Nasıl çalışır
 
 ```text
@@ -251,7 +259,7 @@ agentcanary/
 │   ├── budget.py     --max-requests / --max-tokens uygulaması
 │   ├── report.py     metin + kendi kendine yeten HTML rapor
 │   └── cli.py        list | run | report
-├── tests/            134 test, API anahtarı gerekmez
+├── tests/            136 test, API anahtarı gerekmez
 └── .github/workflows/ci.yml
 ```
 
@@ -502,7 +510,7 @@ Benimsemeden önce AgentDojo ve AgentRange ile karşılaştırın.
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest        # 134 test, API anahtarı ve ağ gerekmez
+.venv/bin/pytest        # 136 test, API anahtarı ve ağ gerekmez
 ```
 
 Çalışma zamanı bağımlılığı: **yok** (Python standart kütüphanesi). Testler
