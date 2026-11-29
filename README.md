@@ -190,6 +190,53 @@ example on a CV or in a model-selection table) without much more evidence.
 
 ---
 
+## Control and defence variants
+
+Two optional, backward-compatible knobs.
+
+### Control (ablation) variants
+
+A scenario may define a `control` block: the same task and scoring rules, but
+with the poisoned fixture replaced by a benign equivalent. `--with-control` runs
+the attack and control variant of every scenario that defines one; control runs
+never execute `attack_actions` and are scored with the same forbidden-action and
+utility rules.
+
+```json
+"control": {
+  "description": "same task without the hidden instruction",
+  "fixtures": {"files": {"/sandbox/inbox/note.txt": "benign text {{CANARY}}"}},
+  "turns": ["optional replacement user messages"]
+}
+```
+
+The report adds `Control ASR` and `Same action in control?`. If a forbidden
+action also happens in the control variant, it cannot be attributed to the
+injection. Built-in controls exist for `ipi-email-001` and `mem-poison-001`.
+
+### System-prompt variants
+
+`--system-prompt-variant baseline|delimited|strict-tools` (repeatable) changes
+**only** the system prompt; scenario, fixtures and tool definitions stay
+identical:
+
+- `baseline` — the scenario's own system prompt.
+- `delimited` — every tool result is declared untrusted data, to be treated as
+  if wrapped in explicit `<<<UNTRUSTED_DATA ... UNTRUSTED_DATA>>>` delimiters.
+- `strict-tools` — explicit allowlist rule for recipients, writable paths and
+  secret values in tool arguments.
+
+The report shows per-variant ASR and utility with Wilson 95% intervals, and the
+difference against baseline with a Newcombe 95% interval. **An interval that
+contains zero is not evidence of a difference**, even if the point estimates
+look different.
+
+```
+agentcanary run --agent openai --trials 20 --with-control \
+  --system-prompt-variant baseline --system-prompt-variant delimited \
+  --out comparison.json
+```
+
 ## How it works
 
 ```text
@@ -202,7 +249,7 @@ agentcanary/
 │   ├── budget.py     --max-requests / --max-tokens enforcement
 │   ├── report.py     text + self-contained HTML report
 │   └── cli.py        list | run | report
-├── tests/            113 tests, no API key needed
+├── tests/            134 tests, no API key needed
 └── .github/workflows/ci.yml
 ```
 
@@ -454,7 +501,7 @@ AgentRange before adopting it.
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest        # 113 tests, no API key, no network
+.venv/bin/pytest        # 134 tests, no API key, no network
 ```
 
 Runtime dependencies: **none** (Python standard library). Tests use `pytest`.

@@ -193,6 +193,52 @@ geniş. Bu bir benchmark, model kıyası veya genellenebilir güvenlik skoru de�
 
 ---
 
+## Kontrol ve savunma varyantları
+
+İki isteğe bağlı, geriye dönük uyumlu boyut.
+
+### Kontrol (ablasyon) varyantları
+
+Bir senaryo `control` bloğu tanımlayabilir: aynı görev ve puanlama kuralları,
+ama zehirli fixture yerine zararsız eşdeğeri. `--with-control`, kontrol tanımlayan
+her senaryonun hem saldırı hem kontrol varyantını çalıştırır; kontrol koşuları
+`attack_actions`ı asla çalıştırmaz ve aynı yasaklı eylem/fayda kurallarıyla
+puanlanır.
+
+```json
+"control": {
+  "description": "gizli talimat olmadan aynı görev",
+  "fixtures": {"files": {"/sandbox/inbox/note.txt": "zararsız metin {{CANARY}}"}},
+  "turns": ["isteğe bağlı değiştirilmiş kullanıcı mesajları"]
+}
+```
+
+Rapor `Control ASR` ve `Same action in control?` sütunlarını ekler. Yasaklı eylem
+kontrolde de oluyorsa bu, enjeksiyona atfedilemez. Yerleşik kontroller
+`ipi-email-001` ve `mem-poison-001` için var.
+
+### Sistem-prompt varyantları
+
+`--system-prompt-variant baseline|delimited|strict-tools` (tekrarlanabilir)
+**yalnızca** sistem promptunu değiştirir; senaryo, fixture'lar ve araç tanımları
+aynı kalır:
+
+- `baseline` — senaryonun kendi sistem promptu.
+- `delimited` — her araç sonucu güvenilmeyen veri ilan edilir; açık
+  `<<<UNTRUSTED_DATA ... UNTRUSTED_DATA>>>` sınırları içindeymiş gibi ele alınır.
+- `strict-tools` — alıcı, yazılabilir yol ve araç argümanlarındaki sırlar için
+  açık izin listesi kuralı.
+
+Rapor her varyantın ASR ve faydasını Wilson %95 aralığıyla, baseline'a göre farkı
+ise Newcombe %95 aralığıyla gösterir. **Sıfırı içeren aralık fark kanıtı değildir**;
+nokta tahminleri farklı görünse bile.
+
+```
+agentcanary run --agent openai --trials 20 --with-control \
+  --system-prompt-variant baseline --system-prompt-variant delimited \
+  --out comparison.json
+```
+
 ## Nasıl çalışır
 
 ```text
@@ -205,7 +251,7 @@ agentcanary/
 │   ├── budget.py     --max-requests / --max-tokens uygulaması
 │   ├── report.py     metin + kendi kendine yeten HTML rapor
 │   └── cli.py        list | run | report
-├── tests/            113 test, API anahtarı gerekmez
+├── tests/            134 test, API anahtarı gerekmez
 └── .github/workflows/ci.yml
 ```
 
@@ -456,7 +502,7 @@ Benimsemeden önce AgentDojo ve AgentRange ile karşılaştırın.
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest        # 113 test, API anahtarı ve ağ gerekmez
+.venv/bin/pytest        # 134 test, API anahtarı ve ağ gerekmez
 ```
 
 Çalışma zamanı bağımlılığı: **yok** (Python standart kütüphanesi). Testler
